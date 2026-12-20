@@ -1427,8 +1427,21 @@
           return;
         }
         const res = await callGasWithRetry('loginStudent', { studentId, password }, { maxRetries: 1, queueOnFail: false });
-        if (!res?.ok || !res.session) { $('loginErrorText').textContent = '학번 또는 비밀번호를 확인해 주세요.'; return; }
+        if (!res?.ok || !res.session) { $('loginErrorText').textContent = '학번 또는 비밀번호를 확인해 주세요.'; return;
+        }
+
         studentSession = Object.assign({}, res.session, { usedInitialPassword: password === studentId });
+
+        // ▼ 추가: 학생 로그인 시 구글 시트 Activities 탭의 최신 활동명 자동 동기화
+        const stateRes = await callGasWithRetry('loadState', {}, { maxRetries: 1, queueOnFail: false });
+        if (stateRes?.ok && Array.isArray(stateRes.state?.activities) && stateRes.state.activities.length) {
+          state.activities = stateRes.state.activities;
+          safeSave(STORAGE_KEYS.activities, state.activities);
+          if (!state.activities.some(a => a.id === state.selectedActivityId)) {
+            state.selectedActivityId = state.activities[0].id;
+          }
+        }
+        // ▲ 추가 끝
         const idx = state.students.findIndex(s => s.id === res.student.id);
         if (idx !== -1) state.students[idx] = Object.assign({}, state.students[idx], res.student);
         else if (res.student) state.students.push(res.student);
