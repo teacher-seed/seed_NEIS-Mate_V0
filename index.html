@@ -271,6 +271,7 @@
       <button type="button" id="btnRefreshState" class="small">현황 새로고침</button>
       <button type="button" id="btnManual" class="small outline-accent">설정 안내 / 매뉴얼</button>
       <button type="button" id="btnSetup" class="small primary">교사 초기 설정</button>
+      <button type="button" id="btnChangeTeacherPin" class="small">PIN 변경</button>
       <button type="button" id="btnDownloadSelf" class="small">HTML 다운로드</button>
     </div>
   </header>
@@ -565,6 +566,28 @@
   </main>
 
   <!-- 모달들 -->
+  <div id="changePinModal" class="modal-bg" role="dialog" aria-modal="true" aria-labelledby="changePinModalTitle">
+    <div class="modal" style="width:min(420px,100%);">
+      <div class="panel-head">
+        <span id="changePinModalTitle">교사용 관리자 PIN 변경</span>
+        <button type="button" class="small" data-close-modal="changePinModal">닫기</button>
+      </div>
+      <div class="modal-body">
+        <label class="field">현재 PIN (초기값: 84951620)</label>
+        <input type="password" id="curTeacherPin" />
+        <label class="field">새 PIN (4자 이상)</label>
+        <input type="password" id="newTeacherPin" />
+        <label class="field">새 PIN 확인</label>
+        <input type="password" id="newTeacherPinConfirm" />
+        <div id="changePinError" class="note" style="color:#9b1c1c;"></div>
+        <div class="between" style="margin-top:14px;">
+          <button type="button" class="small" data-close-modal="changePinModal">취소</button>
+          <button type="button" id="btnSubmitChangePin" class="primary">PIN 변경 저장</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="changePwModal" class="modal-bg" role="dialog" aria-modal="true" aria-labelledby="changePwModalTitle">
     <div class="modal" style="width:min(420px,100%);">
       <div class="panel-head">
@@ -670,6 +693,8 @@
   <script>
     document.addEventListener('DOMContentLoaded', () => {
       const $ = id => document.getElementById(id);
+      const DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbzCcgO-zHithJ0eAoUqB-eetCQtLgfnaWU9S8y-uwcoZtPRgaNSo8c00QCfhJDnBlzB/exec';
+      const DEFAULT_TEACHER_PIN = '84951620';
       const MIN_CHARS = 100;
       const BYTE_LIMITS = { '자율': 1500, '진로': 1500, '행특': 900 };
       const AREA_OPTIONS = ['자율', '진로', '행특', '미적용'];
@@ -683,7 +708,7 @@
         '상': '사실 + 심화, 주도성'
       };
       const BAN_WORDS = ['수상', '대회', '1등', '대상', '최우수', '금상', '토익', '자격증', '서울대', '연세대', '고려대', '학원', '교외'];
-      const MODAL_IDS = ['changePwModal', 'setupModal', 'manualModal', 'bulkStudentModal', 'singleStudentModal'];
+      const MODAL_IDS = ['changePinModal', 'changePwModal', 'setupModal', 'manualModal', 'bulkStudentModal', 'singleStudentModal'];
       const TEACHER_PIN_HASH_KEY = 'neis_mate_teacher_pin_hash_v1';
 
       const STORAGE_KEYS = {
@@ -706,16 +731,16 @@
         try { localStorage.setItem(key, JSON.stringify(val)); } catch (_) {}
       }
 
-      let config = safeParse(STORAGE_KEYS.config, {
-        workspaceName: 'NEIS-Mate',
-        gasUrl: 'https://script.google.com/macros/s/AKfycbzCcgO-zHithJ0eAoUqB-eetCQtLgfnaWU9S8y-uwcoZtPRgaNSo8c00QCfhJDnBlzB/exec',
-        conditions: {
+      const savedConfig = safeParse(STORAGE_KEYS.config, {});
+      let config = {
+        workspaceName: savedConfig.workspaceName || 'NEIS-Mate',
+        gasUrl: (savedConfig.gasUrl || '').trim() || DEFAULT_GAS_URL,
+        conditions: Object.assign({
           '자율': '공동체 기여와 역할 수행 과정 중심',
           '진로': '진로 탐색 동기·독서 연계·후속 질문 강조',
           '행특': '일관된 태도와 배려 사례 중심, 과장 표현 배제'
-        }
-      });
-      config.conditions = Object.assign({ '자율': '', '진로': '', '행특': '' }, config.conditions || {});
+        }, savedConfig.conditions || {})
+      };
 
       let localDrafts = safeParse(STORAGE_KEYS.localDrafts, {});
       let pendingQueue = safeParse(STORAGE_KEYS.pendingQueue, []);
@@ -755,20 +780,18 @@
         return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
       }
 
+      async function getActiveTeacherPinHash() {
+        const savedHash = localStorage.getItem(TEACHER_PIN_HASH_KEY);
+        if (savedHash) return savedHash;
+        return await sha256Hex(DEFAULT_TEACHER_PIN);
+      }
+
       async function ensureTeacherAccess() {
         if (teacherUnlocked) return true;
-        const savedHash = localStorage.getItem(TEACHER_PIN_HASH_KEY);
-        if (!savedHash) {
-          const pin = prompt('교사용 화면을 잠글 PIN(4자 이상)을 처음 설정하세요.');
-          if (!pin || pin.trim().length < 4) return false;
-          localStorage.setItem(TEACHER_PIN_HASH_KEY, await sha256Hex(pin.trim()));
-          teacherUnlocked = true;
-          alert('교사용 PIN이 설정되었습니다.');
-          return true;
-        }
+        const expectedHash = await getActiveTeacherPinHash();
         const input = prompt('교사용 PIN을 입력하세요.');
         if (!input) return false;
-        if ((await sha256Hex(input.trim())) === savedHash) {
+        if ((await sha256Hex(input.trim())) === expectedHash) {
           teacherUnlocked = true;
           return true;
         }
@@ -859,7 +882,6 @@
         isFlushingQueue = false;
       }
 
-      // 교사 화면: 시트에서 최신 명단·활동명·학생 입력 자료 끌어오기
       async function pullLatestForTeacher(showAlert = false) {
         if (!config.gasUrl || state.role !== 'teacher' || !teacherUnlocked) return;
         setSyncNote('최신 현황 반영 중...');
@@ -884,7 +906,6 @@
         }
       }
 
-      // 학생 화면: 시트에서 최신 활동명 + 본인 이전 입력 자료 끌어오기
       async function pullLatestForStudent(showAlert = false) {
         if (!config.gasUrl || !studentSession) return;
         setSyncNote('최신 활동명·내 자료 확인 중...');
@@ -1342,6 +1363,42 @@
       $('btnRefreshState')?.addEventListener('click', refreshStateFromGas);
       $('btnSkipLoginMock')?.addEventListener('click', () => { studentMockUnlocked = true; renderStudentView(); });
 
+      $('btnChangeTeacherPin')?.addEventListener('click', () => {
+        if (!requireTeacherRole('관리자 PIN 변경')) return;
+        $('curTeacherPin').value = '';
+        $('newTeacherPin').value = '';
+        $('newTeacherPinConfirm').value = '';
+        $('changePinError').textContent = '';
+        openModal('changePinModal');
+      });
+
+      $('btnSubmitChangePin')?.addEventListener('click', async () => {
+        if (!requireTeacherRole('관리자 PIN 변경')) return;
+        const curPin = $('curTeacherPin').value.trim();
+        const newPin = $('newTeacherPin').value.trim();
+        const confirmPin = $('newTeacherPinConfirm').value.trim();
+        const errEl = $('changePinError');
+        errEl.textContent = '';
+
+        const expectedHash = await getActiveTeacherPinHash();
+        if (!curPin || (await sha256Hex(curPin)) !== expectedHash) {
+          errEl.textContent = '현재 PIN이 일치하지 않습니다.';
+          return;
+        }
+        if (newPin.length < 4) {
+          errEl.textContent = '새 PIN은 4자 이상으로 입력하세요.';
+          return;
+        }
+        if (newPin !== confirmPin) {
+          errEl.textContent = '새 PIN 확인이 일치하지 않습니다.';
+          return;
+        }
+
+        localStorage.setItem(TEACHER_PIN_HASH_KEY, await sha256Hex(newPin));
+        alert('관리자 PIN이 변경되었습니다. 다음 교사 로그인부터 새 PIN이 적용됩니다.');
+        closeModal('changePinModal');
+      });
+
       $('btnOpenChangePw')?.addEventListener('click', () => {
         $('curStudentPw').value = '';
         $('newStudentPw').value = '';
@@ -1478,7 +1535,6 @@
         if (!res?.ok || !res.session) { $('loginErrorText').textContent = '학번 또는 비밀번호를 확인해 주세요.'; return; }
         studentSession = Object.assign({}, res.session, { usedInitialPassword: password === studentId });
 
-        // 학생 로그인 시 구글 시트 Activities 탭의 최신 활동명 자동 동기화
         const stateRes = await callGasWithRetry('loadState', {}, { maxRetries: 1, queueOnFail: false });
         if (stateRes?.ok && Array.isArray(stateRes.state?.activities) && stateRes.state.activities.length) {
           state.activities = stateRes.state.activities;
@@ -1543,14 +1599,14 @@
       $('btnSaveSetup')?.addEventListener('click', () => {
         if (!requireTeacherRole('교사 초기 설정 저장')) return;
         config.workspaceName = $('cfgWorkspaceName').value.trim() || 'NEIS-Mate';
-        config.gasUrl = $('cfgGasUrl').value.trim();
+        config.gasUrl = $('cfgGasUrl').value.trim() || DEFAULT_GAS_URL;
         config.conditions = { '자율': $('cfgCondAutonomy').value.trim(), '진로': $('cfgCondCareer').value.trim(), '행특': $('cfgCondBehavior').value.trim() };
         safeSave(STORAGE_KEYS.config, config); closeModal('setupModal'); renderAll();
         callGasWithRetry('saveConfig', { workspaceName: config.workspaceName, deadline: $('deadlineInput').value, conditions: config.conditions });
       });
       $('btnClearSetup')?.addEventListener('click', () => {
         if (!requireTeacherRole('설정 초기화')) return;
-        config = { workspaceName: 'NEIS-Mate', gasUrl: '', conditions: { '자율': '', '진로': '', '행특': '' } };
+        config = { workspaceName: 'NEIS-Mate', gasUrl: DEFAULT_GAS_URL, conditions: { '자율': '', '진로': '', '행특': '' } };
         try { localStorage.removeItem(STORAGE_KEYS.config); } catch (_) {}
         closeModal('setupModal'); renderAll();
       });
